@@ -8,7 +8,10 @@ existing attachment with the same file name and size.
 import argparse
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -128,14 +131,55 @@ def upload_apk(repo, release_id, apk_path, token):
                     flush=True,
                 )
 
+    upload_url = api_url(repo, f"/releases/{release_id}/attach_files", token)
+    result = upload_file(upload_url, apk_path, file_name, token)
+    if not result:
+        raise RuntimeError("Upload returned empty response")
+    print(f"Uploaded {file_name} ({file_size} bytes) -> Gitee release #{release_id}", flush=True)
+
+
+def upload_file(upload_url, apk_path, file_name, token):
+    """Stream multipart upload with retry; prefer curl over in-memory urllib."""
+    curl = shutil.which("curl")
+    if curl:
+        fd, tmp_path = tempfile.mkstemp(prefix="gitee-upload-", suffix=".json")
+        os.close(fd)
+        try:
+            cmd = [
+                curl, "-sS", "-L",
+                "--connect-timeout", "30",
+                "--max-time", "1200",
+                "--retry", "3",
+                "--retry-delay", "5",
+                "--retry-all-errors",
+                "-F",
+                f"file=@{apk_path};filename={file_name};"
+                "type=application/vnd.android.package-archive",
+                "-o", tmp_path,
+                "-w", "%{http_code}",
+                upload_url,
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True)
+            code = proc.stdout.strip()
+            with open(tmp_path, encoding="utf-8", errors="replace") as fh:
+                detail = fh.read()[:400]
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"curl upload failed (exit {proc.returncode}): "
+                    f"{safe(proc.stderr.strip()[:300], token)}"
+                )
+            if code not in ("200", "201"):
+                raise RuntimeError(f"Upload failed HTTP {code}: {safe(detail, token)}")
+            try:
+                return json.loads(detail) if detail.strip() else {}
+            except ValueError:
+                return {"raw": detail}
+        finally:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+
     boundary = "----AutoSlideBoundary" + uuid4().hex
     parts = bytearray()
-    for key, value in (("access_token", token),):
-        parts += (
-            f"--{boundary}\r\n"
-            f'Content-Disposition: form-data; name="{key}"\r\n\r\n'
-            f"{value}\r\n"
-        ).encode("utf-8")
     parts += (
         f"--{boundary}\r\n"
         f'Content-Disposition: form-data; name="file"; filename="{file_name}"\r\n'
@@ -146,14 +190,15 @@ def upload_apk(repo, release_id, apk_path, token):
     parts += f"\r\n--{boundary}--\r\n".encode("utf-8")
 
     req = urllib.request.Request(
-        api_url(repo, f"/releases/{release_id}/attach_files", token),
+        upload_url,
         data=bytes(parts),
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=600) as resp:
-            result = json.loads(resp.read().decode("utf-8", errors="replace"))
+        with urllib.request.urlopen(req, timeout=1200) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
         raise RuntimeError(
@@ -161,9 +206,6 @@ def upload_apk(repo, release_id, apk_path, token):
         ) from None
     except Exception as exc:
         raise RuntimeError(safe(exc, token)) from None
-    if not result:
-        raise RuntimeError("Upload returned empty response")
-    print(f"Uploaded {file_name} ({file_size} bytes) -> Gitee release #{release_id}", flush=True)
 
 
 def main():
