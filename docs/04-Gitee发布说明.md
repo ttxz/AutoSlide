@@ -12,10 +12,10 @@ App 的「检查更新」现在同时支持 **GitHub Releases** 和 **Gitee Rele
 
 ```kotlin
 private const val GITHUB_REPO = "ttxz/AutoSlide"
-private const val GITEE_REPO = "DriveSpark/AutoSlide"
+private const val GITEE_REPO = "ttxz/auto-slide"
 ```
 
-GitHub 主仓库已迁到个人账号 `ttxz/AutoSlide`。如果 Gitee 仓库路径不是 `DriveSpark/AutoSlide`，把 `GITEE_REPO` 改成实际的 `用户名/仓库名`，重新打包即可。
+GitHub 主仓库为 `ttxz/AutoSlide`，Gitee 仓库为 `ttxz/auto-slide`。若以后仓库路径变化，把 `GITEE_REPO` 改成实际的 `用户名/仓库名`，重新打包即可。
 
 ## 2. 选择更新源的规则
 
@@ -151,7 +151,7 @@ curl.exe "https://gitee.com/api/v5/repos/你的Gitee用户名/AutoSlide/releases
 base64 -w0 AutoSlideApp/jks/TTXZ.jks
 ```
 
-3. **可选 Variables**：若 Gitee 仓库路径不是 `DriveSpark/AutoSlide`，在 Settings → Secrets and variables → Actions → Variables 中添加 `GITEE_REPO = 你的用户名/AutoSlide`，无需改代码。
+3. **可选 Variables**：默认 `GITEE_REPO = ttxz/auto-slide`；若以后 Gitee 仓库路径变化，在 Settings → Secrets and variables → Actions → Variables 中添加 `GITEE_REPO = 你的用户名/仓库名` 覆盖默认值，无需改代码。
 
 ### 关于 GitHub 写权限（403 时）
 

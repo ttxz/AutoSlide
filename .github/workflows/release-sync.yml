@@ -22,6 +22,7 @@ on:
         default: latest
         options:
           - latest
+          - v1.0.26
           - v1.0.25
           - v1.0.24
           - v1.0.9
@@ -38,7 +39,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GITEE_REPO: ${{ vars.GITEE_REPO || 'DriveSpark/AutoSlide' }}
+  GITEE_REPO: ${{ vars.GITEE_REPO || 'ttxz/auto-slide' }}
   GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
   GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
   KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

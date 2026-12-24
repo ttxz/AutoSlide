@@ -39,7 +39,7 @@ object UpdateManager {
 
     // 发行仓库：如果 Gitee 用户名和 GitHub 不一致，只改这一行即可
     private const val GITHUB_REPO = "ttxz/AutoSlide"
-    private const val GITEE_REPO = "DriveSpark/AutoSlide"
+    private const val GITEE_REPO = "ttxz/auto-slide"
 
     private const val GITHUB_LATEST_API =
         "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
