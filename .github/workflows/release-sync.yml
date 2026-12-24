@@ -170,19 +170,25 @@ jobs:
           ASSETS="$(mktemp)"
           curl -sS -H "$AUTH" -H "$HDR_ACCEPT" -H "$HDR_API" "$API/releases/$ID/assets" > "$ASSETS"
           OLD_ID="$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); print(next((str(x["id"]) for x in a if x["name"]==sys.argv[2]), ""))' "$ASSETS" "$ASSET_NAME")"
-          if [ -n "$OLD_ID" ]; then
-            DEL="$(curl -sS -o /dev/null -w "%{http_code}" -X DELETE -H "$AUTH" -H "$HDR_ACCEPT" -H "$HDR_API" "$API/releases/assets/$OLD_ID")"
-            echo "删除旧同名附件 $ASSET_NAME: HTTP $DEL"
+          OLD_SIZE="$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); print(next((str(x.get("size","")) for x in a if x["name"]==sys.argv[2]), ""))' "$ASSETS" "$ASSET_NAME")"
+          APK_SIZE="$(stat -c%s "$APK")"
+          if [ -n "$OLD_ID" ] && [ "$OLD_SIZE" = "$APK_SIZE" ]; then
+            echo "GitHub Release $TAG 已有同名同大小附件 $ASSET_NAME ($APK_SIZE bytes)，跳过重复上传"
+          else
+            if [ -n "$OLD_ID" ]; then
+              DEL="$(curl -sS -o /dev/null -w "%{http_code}" -X DELETE -H "$AUTH" -H "$HDR_ACCEPT" -H "$HDR_API" "$API/releases/assets/$OLD_ID")"
+              echo "删除旧同名附件 $ASSET_NAME: HTTP $DEL"
+            fi
+            UP="$(mktemp)"
+            UP_CODE="$(curl -sS -o "$UP" -w "%{http_code}" -X POST -H "$AUTH" -H "$HDR_ACCEPT" -H "$HDR_API" \
+              -H "Content-Type: application/vnd.android.package-archive" \
+              --data-binary @"$APK" "https://uploads.github.com/repos/${{ github.repository }}/releases/$ID/assets?name=$ASSET_NAME")"
+            if [ "$UP_CODE" != "201" ]; then
+              echo "::error::上传 APK 到 GitHub Release 失败 HTTP $UP_CODE: $(cat "$UP")"
+              exit 1
+            fi
+            echo "GitHub Release $TAG 附件已更新: $ASSET_NAME"
           fi
-          UP="$(mktemp)"
-          UP_CODE="$(curl -sS -o "$UP" -w "%{http_code}" -X POST -H "$AUTH" -H "$HDR_ACCEPT" -H "$HDR_API" \
-            -H "Content-Type: application/vnd.android.package-archive" \
-            --data-binary @"$APK" "https://uploads.github.com/repos/${{ github.repository }}/releases/$ID/assets?name=$ASSET_NAME")"
-          if [ "$UP_CODE" != "201" ]; then
-            echo "::error::上传 APK 到 GitHub Release 失败 HTTP $UP_CODE: $(cat "$UP")"
-            exit 1
-          fi
-          echo "GitHub Release $TAG 附件已更新: $ASSET_NAME"
 
       - name: Read release notes
         id: notes
@@ -214,6 +220,7 @@ jobs:
 
       - name: Sync Release & APK to Gitee
         if: env.GITEE_TOKEN != ''
+        timeout-minutes: 10
         shell: bash
         env:
           TAG: ${{ steps.tag.outputs.tag }}

@@ -19,8 +19,13 @@ import urllib.request
 from uuid import uuid4
 
 API = "https://gitee.com/api/v5/repos"
-TAG_WAIT_ROUNDS = 30
-TAG_WAIT_SECONDS = 30
+TAG_WAIT_ROUNDS = 8
+TAG_WAIT_SECONDS = 15
+START_TS = time.monotonic()
+
+
+def log(msg):
+    print(f"[+{time.monotonic() - START_TS:.0f}s] {msg}", flush=True)
 
 
 def safe(text, token):
@@ -35,11 +40,10 @@ def http_json(url, token, method="GET", form=None):
         try:
             cmd = [
                 curl, "-sS", "-L",
-                "--connect-timeout", "20",
-                "--max-time", "180",
-                "--retry", "3",
-                "--retry-delay", "3",
-                "--retry-all-errors",
+                "--connect-timeout", "10",
+                "--max-time", "45",
+                "--retry", "2",
+                "--retry-delay", "2",
                 "-X", method,
                 "-H", "Accept: application/json",
                 "-H", "User-Agent: AutoSlide-ReleaseSync/1.0",
@@ -49,7 +53,7 @@ def http_json(url, token, method="GET", form=None):
             if form is not None:
                 cmd += ["--data", urllib.parse.urlencode(form)]
             cmd.append(url)
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=220)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=150)
             code = proc.stdout.strip()
             with open(tmp_path, encoding="utf-8", errors="replace") as fh:
                 raw = fh.read()
@@ -91,25 +95,28 @@ def api_url(repo, path, token, extra=None):
 
 def wait_for_tag(repo, tag, token):
     for attempt in range(1, TAG_WAIT_ROUNDS + 1):
-        for page in (1, 2, 3):
+        found = False
+        for page in (1, 2):
             tags = http_json(
                 api_url(repo, "/tags", token, {"per_page": 100, "page": page}), token
             )
             if not isinstance(tags, list) or not tags:
                 break
             if any(item.get("name") == tag for item in tags):
-                print(f"Gitee tag {tag} is ready (checked {attempt} times)", flush=True)
-                return
+                found = True
+                break
+        if found:
+            log(f"Gitee tag {tag} is ready (checked {attempt} times)")
+            return
         if attempt < TAG_WAIT_ROUNDS:
-            print(
+            log(
                 f"Waiting for Gitee mirror to sync tag {tag} "
-                f"({attempt}/{TAG_WAIT_ROUNDS}, {TAG_WAIT_SECONDS}s)",
-                flush=True,
+                f"({attempt}/{TAG_WAIT_ROUNDS}, {TAG_WAIT_SECONDS}s)"
             )
             time.sleep(TAG_WAIT_SECONDS)
     raise RuntimeError(
-        f"Gitee mirror did not sync tag {tag} in time; "
-        "check the mirror settings or trigger the workflow again."
+        f"Gitee mirror did not sync tag {tag} in ~{TAG_WAIT_ROUNDS * TAG_WAIT_SECONDS}s; "
+        "open Gitee → Manage → Mirrors → Sync now, then re-run this workflow."
     )
 
 
@@ -122,7 +129,7 @@ def find_or_create_release(repo, tag, name, body, token, target_commitish="main"
             break
         for rel in releases:
             if rel.get("tag_name") == tag:
-                print(f"Found existing Gitee release #{rel.get('id')} for {tag}", flush=True)
+                log(f"Found existing Gitee release #{rel.get('id')} for {tag}")
                 return rel
     created = http_json(
         api_url(repo, "/releases", token),
@@ -140,7 +147,7 @@ def find_or_create_release(repo, tag, name, body, token, target_commitish="main"
     )
     if not isinstance(created, dict) or not created.get("id"):
         raise RuntimeError(f"Failed to create Gitee release: {created}")
-    print(f"Created Gitee release #{created['id']} for {tag}", flush=True)
+    log(f"Created Gitee release #{created['id']} for {tag}")
     return created
 
 
@@ -156,23 +163,21 @@ def upload_apk(repo, release_id, apk_path, token):
             if item.get("name") == file_name:
                 existing_size = int(item.get("size") or 0)
                 if existing_size == 0 or existing_size == file_size:
-                    print(
+                    log(
                         f"Attachment {file_name} already present "
-                        f"({existing_size or file_size} bytes), skipping upload",
-                        flush=True,
+                        f"({existing_size or file_size} bytes), skipping upload"
                     )
                     return
-                print(
+                log(
                     f"Attachment {file_name} size differs "
-                    f"({existing_size} vs {file_size}), re-uploading",
-                    flush=True,
+                    f"({existing_size} vs {file_size}), re-uploading"
                 )
 
     upload_url = api_url(repo, f"/releases/{release_id}/attach_files", token)
     result = upload_file(upload_url, apk_path, file_name, token)
     if not result:
         raise RuntimeError("Upload returned empty response")
-    print(f"Uploaded {file_name} ({file_size} bytes) -> Gitee release #{release_id}", flush=True)
+    log(f"Uploaded {file_name} ({file_size} bytes) -> Gitee release #{release_id}")
 
 
 def upload_file(upload_url, apk_path, file_name, token):
@@ -184,11 +189,10 @@ def upload_file(upload_url, apk_path, file_name, token):
         try:
             cmd = [
                 curl, "-sS", "-L",
-                "--connect-timeout", "30",
-                "--max-time", "1200",
-                "--retry", "3",
-                "--retry-delay", "5",
-                "--retry-all-errors",
+                "--connect-timeout", "15",
+                "--max-time", "240",
+                "--retry", "2",
+                "--retry-delay", "3",
                 "-F",
                 f"file=@{apk_path};filename={file_name};"
                 "type=application/vnd.android.package-archive",
@@ -196,7 +200,8 @@ def upload_file(upload_url, apk_path, file_name, token):
                 "-w", "%{http_code}",
                 upload_url,
             ]
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1300)
+            log(f"Uploading {file_name} ({os.path.getsize(apk_path)} bytes) to Gitee...")
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
             code = proc.stdout.strip()
             with open(tmp_path, encoding="utf-8", errors="replace") as fh:
                 detail = fh.read()[:400]
