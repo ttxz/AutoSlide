@@ -7,8 +7,8 @@ plugins {
 
 // ---------------------------------------------------------------- 版本号（单点定义）
 // 改版本只改这两行：APK 文件名、AndroidManifest 里的版本都取自这里。
-val appVersionCode = 127
-val appVersionName = "1.0.27"
+val appVersionCode = 128
+val appVersionName = "1.0.28"
 
 // ---------------------------------------------------------------- 正式签名
 // 密码等敏感信息不放这里：存放在 AutoSlideApp/keystore.properties（已在 .gitignore 排除）。
@@ -29,6 +29,10 @@ android {
         targetSdk = 35
         versionCode = appVersionCode
         versionName = appVersionName
+        // minSdk 30（Android 11+）真机均为 arm64-v8a；
+        // 只打 arm64 可省去 x86/x86_64/armeabi-v7a 的 OCR .so（约 34MB），
+        // APK 从 ~56MB 降到 ~22MB，国内更新下载与 Release 跨境同步都快一倍以上。
+        ndk { abiFilters += listOf("arm64-v8a") }
     }
 
     signingConfigs {
@@ -78,11 +82,6 @@ android {
         )
     }
 
-    // 想压体积（约 59MB -> 约 40MB）就打开下面这段：只保留真机常见的两个 ABI；
-    // 代价是 x86/x86_64 模拟器装不上。
-    // defaultConfig {
-    //     ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-    // }
 }
 
 // ---------------------------------------------------------------- 产物命名

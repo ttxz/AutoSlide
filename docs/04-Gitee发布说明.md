@@ -122,7 +122,7 @@ curl.exe "https://gitee.com/api/v5/repos/你的Gitee用户名/AutoSlide/releases
   → Actions 用 Secrets 恢复 TTXZ.jks，构建已签名 release APK
   → 校验签名 CN=TTXZ
   → 创建或更新 GitHub Release 并上传 APK
-  → 等待 Gitee 镜像同步该 tag（最长 15 分钟）
+  → 等待 Gitee 镜像同步该 tag（约 2 分钟）
   → 创建或复用同名 Gitee Release，上传同一个 APK 附件（同名同大小则跳过）
 ```
 
@@ -175,7 +175,9 @@ git push origin main && git push origin v1.0.25
 
 ### 设计说明
 
-- **只同步当前 tag 的正式包**，不批量补历史版本，避免撞上 Gitee 单仓库 1 GB 附件配额（APK 约 56 MB，单附件上限 100 MB）。
+- **只同步当前 tag 的正式包**，不批量补历史版本，避免撞上 Gitee 单仓库 1 GB 附件配额（v1.0.28 起仅保留 `arm64-v8a`，release APK 约 25 MB，单附件上限 100 MB）。
 - **幂等**：同名 Release 复用、同名同大小附件跳过，可安全重复运行；同步 tag 等待镜像刷新，避免 Release 指向不存在的 tag。
 - **签名保护**：未配置签名 Secrets 时工作流直接失败，不会发出未签名包；构建后还会用 `apksigner` 校验证书 DN 为 `CN=TTXZ`。
 - **解耦**：Gitee 镜像负责代码和 tag，Actions 负责 Release 元数据与 APK 附件，两边互不阻塞；`GITEE_TOKEN` 未配置时 GitHub Release 仍会照常发布，并打印跳过提示。
+- **跨境上传提速**：v1.0.28 把 APK 从约 56 MB 瘦到约 25 MB（去掉模拟器与 32 位 OCR 库），同步脚本的等待/超时/重试也相应收紧。若仍遇到跨境链路不稳定，可在本机（国内网络）直接补传：下载 GitHub 对应 Release 的 APK，到 Gitee Release 页「上传附件」，或本机运行 `python3 .github/scripts/sync_gitee_release.py --repo ttxz/auto-slide --tag <tag> --apk <apk路径> --token <Gitee令牌>`。
+- **彻底避免跨境大文件（可选）**：开通 Gitee Go 在国内流水线构建并调用官方 `release@gitee` 插件发版，APK 全程不出国内；代价是需在 Gitee 侧另配 Android 构建环境与签名变量。
