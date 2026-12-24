@@ -28,6 +28,43 @@ def safe(text, token):
 
 
 def http_json(url, token, method="GET", form=None):
+    curl = shutil.which("curl")
+    if curl:
+        fd, tmp_path = tempfile.mkstemp(prefix="gitee-api-", suffix=".json")
+        os.close(fd)
+        try:
+            cmd = [
+                curl, "-sS", "-L",
+                "--connect-timeout", "20",
+                "--max-time", "180",
+                "--retry", "3",
+                "--retry-delay", "3",
+                "--retry-all-errors",
+                "-X", method,
+                "-H", "Accept: application/json",
+                "-H", "User-Agent: AutoSlide-ReleaseSync/1.0",
+                "-o", tmp_path,
+                "-w", "%{http_code}",
+            ]
+            if form is not None:
+                cmd += ["--data", urllib.parse.urlencode(form)]
+            cmd.append(url)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=220)
+            code = proc.stdout.strip()
+            with open(tmp_path, encoding="utf-8", errors="replace") as fh:
+                raw = fh.read()
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"curl {method} failed (exit {proc.returncode}): "
+                    f"{safe(proc.stderr.strip()[:300], token)}"
+                )
+            if code and not code.startswith("2"):
+                raise RuntimeError(f"HTTP {code}: {safe(raw[:400], token)}")
+            return json.loads(raw) if raw.strip() else None
+        finally:
+            if os.path.exists(tmp_path):
+                os.unlink(tmp_path)
+
     data = None
     headers = {"Accept": "application/json", "User-Agent": "AutoSlide-ReleaseSync/1.0"}
     if form is not None:
@@ -35,7 +72,7 @@ def http_json(url, token, method="GET", form=None):
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
+        with urllib.request.urlopen(req, timeout=180) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             return json.loads(raw) if raw.strip() else None
     except urllib.error.HTTPError as exc:
@@ -159,7 +196,7 @@ def upload_file(upload_url, apk_path, file_name, token):
                 "-w", "%{http_code}",
                 upload_url,
             ]
-            proc = subprocess.run(cmd, capture_output=True, text=True)
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=1300)
             code = proc.stdout.strip()
             with open(tmp_path, encoding="utf-8", errors="replace") as fh:
                 detail = fh.read()[:400]
