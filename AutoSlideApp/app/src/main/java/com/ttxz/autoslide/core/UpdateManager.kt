@@ -38,7 +38,7 @@ object UpdateManager {
     private const val TAG = "AutoSlideUpdate"
 
     // 发行仓库：如果 Gitee 用户名和 GitHub 不一致，只改这一行即可
-    private const val GITHUB_REPO = "DriveSpark/AutoSlide"
+    private const val GITHUB_REPO = "ttxz/AutoSlide"
     private const val GITEE_REPO = "DriveSpark/AutoSlide"
 
     private const val GITHUB_LATEST_API =

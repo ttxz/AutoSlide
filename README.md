@@ -48,7 +48,7 @@ AutoSlide/
 ## 快速开始
 
 ```bash
-git clone git@github.com:DriveSpark/AutoSlide.git
+git clone git@github.com:ttxz/AutoSlide.git
 cd AutoSlide/AutoSlideApp
 ```
 
@@ -141,7 +141,7 @@ adb shell dumpsys meminfo com.ttxz.autoslide   # 退出后该包名不存在
 - **商业用途必须获得授权**：出售、付费分发、商业产品/服务集成、企业内部生产经营使用、广告/引流变现等任何商业用途，均须事先联系作者取得书面授权；
 - 分享或二次分发需保留版权声明、作者署名和 `LICENSE`，且不得用于商业用途。
 
-商业授权请联系：https://github.com/DriveSpark/AutoSlide （Issues 或主页公布的联系方式）。
+商业授权请联系：https://github.com/ttxz/AutoSlide （Issues 或主页公布的联系方式）。
 
 ## 说明
 

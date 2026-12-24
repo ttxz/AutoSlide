@@ -11,11 +11,11 @@ App 的「检查更新」现在同时支持 **GitHub Releases** 和 **Gitee Rele
 打开 `AutoSlideApp/app/src/main/java/com/ttxz/autoslide/core/UpdateManager.kt`：
 
 ```kotlin
-private const val GITHUB_REPO = "DriveSpark/AutoSlide"
+private const val GITHUB_REPO = "ttxz/AutoSlide"
 private const val GITEE_REPO = "DriveSpark/AutoSlide"
 ```
 
-如果 Gitee 用户名不是 `DriveSpark`，把 `GITEE_REPO` 改成实际的 `用户名/仓库名`（例如 `ttxz/AutoSlide`），重新打包即可。
+GitHub 主仓库已迁到个人账号 `ttxz/AutoSlide`。如果 Gitee 仓库路径不是 `DriveSpark/AutoSlide`，把 `GITEE_REPO` 改成实际的 `用户名/仓库名`，重新打包即可。
 
 ## 2. 选择更新源的规则
 
@@ -159,7 +159,7 @@ base64 -w0 AutoSlideApp/jks/TTXZ.jks
 「Read and write permissions」被组织策略禁用（呈不可选状态），用自定义令牌替代默认 `GITHUB_TOKEN`：
 
 1. GitHub 头像 → Settings → Developer settings → Personal access tokens → **Fine-grained tokens** → Generate new token；
-2. Repository access 只选 `DriveSpark/AutoSlide`，Permissions → Repository permissions → **Contents: Read and write**；
+2. Repository access 只选 `ttxz/AutoSlide`，Permissions → Repository permissions → **Contents: Read and write**；
 3. 把生成的 token 存为仓库 Secret `GH_RELEASE_TOKEN`。工作流优先使用它，未配置时退回 `GITHUB_TOKEN`。
 
 ### 以后发版（一条命令）
