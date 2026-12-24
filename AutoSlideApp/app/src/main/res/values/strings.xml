@@ -278,4 +278,33 @@
     <string name="check_update_source">下载源：%1$s</string>
     <string name="check_update_source_speed">（实测约 %1$s）</string>
     <string name="check_update_switch_source">当前下载源失败，已自动切换到 %1$s 重试</string>
+
+    <!-- 无障碍权限分品牌帮助 -->
+    <string name="perm_help_btn">?</string>
+    <string name="perm_help_desc">查看分品牌权限开启指南</string>
+    <string name="perm_help_title">无障碍权限开启指南</string>
+    <string name="perm_help_intro">若系统提示「系统已拒绝向此应用授予访问权限」，是因为 Android 13+ 与部分品牌 ROM 对非应用商店安装的 App 启用了「受限设置」。先按对应品牌解除限制，再打开无障碍开关即可。</string>
+    <string name="perm_help_diagram_title">关键一步示意图</string>
+    <string name="perm_help_diagram_app">应用信息 · 自动滑屏助手</string>
+    <string name="perm_help_diagram_menu">允许受限制的设置</string>
+    <string name="perm_help_diagram_after">验证密码 → 返回「辅助功能 → 已安装的服务」→ 打开本应用开关</string>
+    <string name="perm_help_brand_samsung">三星</string>
+    <string name="perm_help_brand_xiaomi">小米/红米</string>
+    <string name="perm_help_brand_huawei">华为/荣耀</string>
+    <string name="perm_help_brand_oppo">OPPO/一加</string>
+    <string name="perm_help_brand_vivo">vivo/iQOO</string>
+    <string name="perm_help_brand_other">其他安卓</string>
+    <string name="perm_help_steps_samsung">设置 → 应用程序 → 找到「自动滑屏助手」\n点右上角三个点 ⋮ →「允许受限制的设置」→ 验证锁屏密码或指纹\n返回 设置 → 辅助功能 → 已安装的服务 →「自动滑屏助手」→ 打开开关，并在「完全控制」提示中点允许\n如果找不到该选项：用系统「文件管理」打开 APK 覆盖安装（不要用微信/QQ 直接安装）后再试；仍不行请用下方 ADB 方式</string>
+    <string name="perm_help_steps_xiaomi">设置 → 应用设置 → 应用管理 →「自动滑屏助手」→ 权限，允许安装未知应用；若有「允许受限制的设置」先点它并验证\n设置 → 更多设置 → 无障碍 → 已安装的服务 →「自动滑屏助手」→ 打开开关\n若开关灰色或打开后自动弹回：设置 → 应用设置 → 纯净模式 → 关闭后，用系统应用商店/文件管理重新覆盖安装</string>
+    <string name="perm_help_steps_huawei">设置 → 应用和服务 → 应用管理 →「自动滑屏助手」→ 权限，允许安装未知来源应用；若有「受限制权限/允许受限设置」先允许\n设置 → 辅助功能 → 无障碍 → 已安装的服务 →「自动滑屏助手」→ 打开开关\n若被纯净模式拦截：设置 → 系统和更新 → 纯净模式 → 关闭后覆盖安装；仍不行请用下方 ADB 方式</string>
+    <string name="perm_help_steps_oppo">设置 → 应用管理 →「自动滑屏助手」→ 权限管理，允许安装未知应用并关闭「权限监控/自动拦截」\n设置 → 其他设置 → 无障碍 → 已下载的服务 →「自动滑屏助手」→ 打开开关\n部分 ColorOS 版本会限制侧载应用的无障碍：请用系统自带安装器覆盖安装，或用下方 ADB 方式</string>
+    <string name="perm_help_steps_vivo">i 管家 → 权限管理 → 单边权限/受限权限 → 找到「自动滑屏助手」→ 允许无障碍与未知来源安装\n设置 → 系统管理 → 无障碍 → 已安装的服务 →「自动滑屏助手」→ 打开开关\n若开关不可点：用系统文件管理覆盖安装，或用下方 ADB 方式（无需 root）</string>
+    <string name="perm_help_steps_other">设置 → 应用 →「自动滑屏助手」→ 右上角三个点 ⋮ →「允许受限制的设置」（如有）→ 验证密码\n设置 → 无障碍 → 已下载的服务 →「自动滑屏助手」→ 打开开关并确认允许\n若仍被拒绝：用系统安装器覆盖安装，或用下方 ADB 方式</string>
+    <string name="perm_help_fallback_title">还是打不开？ADB 一键授权（免 root）</string>
+    <string name="perm_help_fallback_desc">电脑开启 USB 调试后连接手机，依次执行：</string>
+    <string name="perm_help_adb_cmd">adb shell appops set com.ttxz.autoslide ACCESS_RESTRICTED_SETTINGS allow\nadb shell settings put secure enabled_accessibility_services com.ttxz.autoslide/.service.SlideAccessibilityService\nadb shell settings put secure accessibility_enabled 1</string>
+    <string name="perm_help_copy_adb">复制 ADB 命令</string>
+    <string name="perm_help_copied">ADB 命令已复制到剪贴板</string>
+    <string name="perm_help_go_settings">去无障碍设置</string>
+    <string name="perm_help_other_perms">开启无障碍后，还请允许「悬浮窗」「通知」与「电池不限制」，否则后台可能被系统打断。</string>
 </resources>

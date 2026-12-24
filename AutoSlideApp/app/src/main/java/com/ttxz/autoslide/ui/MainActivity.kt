@@ -401,9 +401,15 @@ class MainActivity : AppCompatActivity() {
         btnA11y.setOnClickListener {
             if (SlideAccessibilityService.instance != null) {
                 toastShort(getString(R.string.status_a11y_running))
-            } else {
+            } else if (A11yController.isEnabled(this)) {
                 A11yController.openSettings(this)
+            } else {
+                // 无障碍未开启：先看分品牌指南（含受限设置解法），弹窗内一键跳转系统设置
+                PermissionHelp.show(this)
             }
+        }
+        findViewById<View>(R.id.btn_a11y_help).setOnClickListener {
+            PermissionHelp.show(this)
         }
         findViewById<View>(R.id.btn_overlay).setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {

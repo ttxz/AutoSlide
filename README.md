@@ -59,10 +59,11 @@ $env:JAVA_HOME = 'D:\01.Develop_Tools\06.JDK\ms-17.0.17'   # 换成你的 JDK 17
 .\gradlew.bat :app:distAll
 
 # 装到手机（文件名带版本号，按 dist/ 里实际生成的替换）
-adb install -r ..\dist\AutoSlide-v1.0.4-b104-debug.apk
+adb install -r ..\dist\AutoSlide-v1.0.27-b127-debug.apk
 ```
 
 安装后依次开启 **无障碍服务 / 悬浮窗 / 常驻通知** 三项权限，点「显示悬浮窗」即可用。
+若三星 / 小米 / 华为 / OPPO / vivo 等机型提示「系统已拒绝向此应用授予访问权限」，点权限卡片无障碍一行的 **「?」**，弹窗会按机型自动显示分品牌解锁步骤、流程示意图与 ADB 兜底命令；点「去开启」未授权时也会先弹出该指南。
 详见 `docs/02-实现说明.md`。
 
 ## 打包与产物命名
