@@ -73,7 +73,7 @@ def wait_for_tag(repo, tag, token):
     )
 
 
-def find_or_create_release(repo, tag, name, body, token):
+def find_or_create_release(repo, tag, name, body, token, target_commitish="main"):
     for page in (1, 2, 3):
         releases = http_json(
             api_url(repo, "/releases", token, {"per_page": 100, "page": page}), token
@@ -92,7 +92,8 @@ def find_or_create_release(repo, tag, name, body, token):
             "access_token": token,
             "tag_name": tag,
             "name": name or tag,
-            "body": body or "",
+            "description": body or "",
+            "target_commitish": target_commitish,
             "prerelease": "false",
         },
     )
@@ -172,12 +173,15 @@ def main():
     parser.add_argument("--name", default="")
     parser.add_argument("--body", default="")
     parser.add_argument("--token", required=True)
+    parser.add_argument("--target-commitish", default="main")
     args = parser.parse_args()
 
     if not os.path.isfile(args.apk):
         raise SystemExit(f"APK not found: {args.apk}")
     wait_for_tag(args.repo, args.tag, args.token)
-    rel = find_or_create_release(args.repo, args.tag, args.name, args.body, args.token)
+    rel = find_or_create_release(
+        args.repo, args.tag, args.name, args.body, args.token, args.target_commitish
+    )
     upload_apk(args.repo, rel["id"], args.apk, args.token)
     print(f"Done: https://gitee.com/{args.repo}/releases/tag/{args.tag}", flush=True)
 

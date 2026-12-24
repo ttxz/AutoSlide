@@ -203,6 +203,15 @@ jobs:
               f.write(f"body<<{delim}\n{d.get('body') or ''}\n{delim}\n")
           PY
 
+      - name: Fetch latest Gitee sync script
+        if: env.GITEE_TOKEN != ''
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/release-scripts"
+          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/.github/scripts/sync_gitee_release.py" \
+            -o "$RUNNER_TEMP/release-scripts/sync_gitee_release.py"
+          python3 -m py_compile "$RUNNER_TEMP/release-scripts/sync_gitee_release.py"
+
       - name: Sync Release & APK to Gitee
         if: env.GITEE_TOKEN != ''
         shell: bash
@@ -215,12 +224,13 @@ jobs:
             echo "::error::构建步骤未传递有效 APK 路径（APK='${APK:-}'），已中止 Gitee 同步"
             exit 1
           fi
-          python3 .github/scripts/sync_gitee_release.py \
+          python3 "$RUNNER_TEMP/release-scripts/sync_gitee_release.py" \
             --repo "$GITEE_REPO" \
             --tag "$TAG" \
             --apk "$APK" \
             --name "$RELEASE_NAME" \
             --body "$RELEASE_BODY" \
+            --target-commitish "$(git rev-parse HEAD)" \
             --token "$GITEE_TOKEN"
 
       - name: Skip Gitee sync notice
