@@ -2,6 +2,7 @@ package com.ttxz.autoslide.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -12,6 +13,7 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import com.ttxz.autoslide.R
 import com.ttxz.autoslide.core.Gestures
 import com.ttxz.autoslide.core.PauseMode
 import com.ttxz.autoslide.core.Prefs
@@ -1146,7 +1148,11 @@ class SlideAccessibilityService : AccessibilityService() {
     // ------------------------------------------------------------------ 滑动
 
     /** 开始按当前配置持续滑动 */
-    fun startSlide(direction: SwipeDirection? = null, announce: Boolean = true) {
+    fun startSlide(
+        direction: SwipeDirection? = null,
+        announce: Boolean = true,
+        fromNotification: Boolean = false,
+    ) {
         val dir = direction ?: Prefs.direction(this)
         val mode = Prefs.pauseMode(this)
         Prefs.setRunDesired(this, true)
@@ -1177,6 +1183,10 @@ class SlideAccessibilityService : AccessibilityService() {
         slideJob?.cancel()
         slideJob = scope.launch {
             Log.i(TAG, "开始滑动 gen=$gen dir=${dir.id} mode=$mode")
+            if (fromNotification && !awaitNotificationClose()) {
+                stopSlide(reason = getString(R.string.status_no_target), toast = true)
+                return@launch
+            }
             runSlideLoop(gen, dir)
         }
         setRunStatus(
@@ -1235,6 +1245,25 @@ class SlideAccessibilityService : AccessibilityService() {
         runCatching { if (::panel.isInitialized) panel.hide() }
         runCatching { disableSelf() }
             .onFailure { Log.w(TAG, "disableSelf 失败: ${it.message}") }
+    }
+
+    // 通知按钮不会自动收栏。首个手势必须等前台应用重新可见，等待也随 slideJob 取消。
+    private suspend fun awaitNotificationClose(): Boolean {
+        val dismissed = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        if (!dismissed) {
+            android.widget.Toast.makeText(this, R.string.status_close_shade, android.widget.Toast.LENGTH_SHORT).show()
+        }
+        val keyguard = getSystemService(KeyguardManager::class.java)
+        delay(450)
+        repeat(24) {
+            val pkg = currentTopPackage()
+            if (screenOn && !keyguard.isKeyguardLocked && !pkg.isNullOrBlank() &&
+                pkg != "com.android.systemui" && pkg != "android"
+            ) return true
+            delay(200)
+        }
+        return false
     }
 
     private suspend fun runSlideLoop(gen: Int, initialDirection: SwipeDirection) {

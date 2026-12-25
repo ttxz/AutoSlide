@@ -1,5 +1,6 @@
 package com.ttxz.autoslide.service
 
+import android.app.KeyguardManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -10,6 +11,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.ttxz.autoslide.R
 import com.ttxz.autoslide.core.Prefs
@@ -26,6 +28,8 @@ class StatusService : Service() {
         private const val TAG = "AutoSlideStatus"
         const val CHANNEL_ID = "persistent_service"
         const val NOTIFICATION_ID = 1001
+        private const val ACTION_START_SLIDE = "com.ttxz.autoslide.action.START_SLIDE"
+        private const val ACTION_STOP_SLIDE = "com.ttxz.autoslide.action.STOP_SLIDE"
         const val ACTION_PAUSE_TOGGLE = "com.ttxz.autoslide.action.PAUSE_TOGGLE"
         const val ACTION_EXIT = "com.ttxz.autoslide.action.EXIT_APP"
         /** 旧版通知按钮用的 action，保留只为兼容已发出的通知 */
@@ -68,7 +72,36 @@ class StatusService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (Prefs.exited(this) || SlideAccessibilityService.shuttingDown || !Prefs.statusNotification(this)) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
+            ACTION_START_SLIDE -> {
+                val service = SlideAccessibilityService.instance
+                when {
+                    service == null -> Toast.makeText(this, R.string.run_need_a11y, Toast.LENGTH_SHORT).show()
+                    getSystemService(KeyguardManager::class.java).isKeyguardLocked ->
+                        Toast.makeText(this, R.string.status_unlock_first, Toast.LENGTH_SHORT).show()
+                    !SlideAccessibilityService.runStatus.value.running -> {
+                        // 与首页的“开始”一致，恢复全局自动功能后再运行。
+                        if (Prefs.automationPaused(this)) Prefs.setAutomationPaused(this, false)
+                        service.startSlide(fromNotification = true)
+                    }
+                }
+            }
+
+            ACTION_STOP_SLIDE -> {
+                val service = SlideAccessibilityService.instance
+                if (service != null) {
+                    if (SlideAccessibilityService.runStatus.value.running) service.stopSlide(reason = "手动停止")
+                } else {
+                    // 无障碍断线期间也能取消“重连后自动恢复”。
+                    Prefs.setRunDesired(this, false)
+                    SlideAccessibilityService.setRunStatus(SlideAccessibilityService.RunStatus())
+                }
+            }
+
             ACTION_PAUSE_TOGGLE -> {
                 val paused = !Prefs.automationPaused(this)
                 Prefs.setAutomationPaused(this, paused)
@@ -132,13 +165,21 @@ class StatusService : Service() {
             else -> getString(R.string.status_idle_stopped)
         }
 
+        // 分离开始、停止指令，防止连点旧按钮时反向切换。
+        val canStop = run.running || (!a11yOn && Prefs.runDesired(this))
+        val slide = PendingIntent.getService(
+            this,
+            if (canStop) 4 else 3,
+            Intent(this, StatusService::class.java).setAction(if (canStop) ACTION_STOP_SLIDE else ACTION_START_SLIDE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val toggle = PendingIntent.getService(
             this,
             1,
             Intent(this, StatusService::class.java).setAction(ACTION_PAUSE_TOGGLE),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val stop = PendingIntent.getService(
+        val exit = PendingIntent.getService(
             this,
             2,
             Intent(this, StatusService::class.java).setAction(ACTION_EXIT),
@@ -153,12 +194,13 @@ class StatusService : Service() {
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setContentIntent(open)
+            .addAction(0, getString(if (canStop) R.string.btn_run_stop else R.string.btn_run_start), slide)
             .addAction(
                 0,
-                getString(if (paused) R.string.desc_resume_all else R.string.desc_pause_all),
+                getString(if (paused) R.string.status_resume_all else R.string.status_pause_all),
                 toggle,
             )
-            .addAction(0, getString(R.string.status_exit), stop)
+            .addAction(0, getString(R.string.status_exit), exit)
             .build()
     }
 }

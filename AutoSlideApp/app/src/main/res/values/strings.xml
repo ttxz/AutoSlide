@@ -240,6 +240,11 @@
     <string name="ocr_model_note">模型随 APK 一起安装（约 25 MB），不联网、没有下载页，所以界面里看不到"模型文件"。点右侧「OCR 自检」可以让它在内存里认一张图，验证是否可用。</string>
 
     <!-- 彻底退出 -->
+    <string name="status_pause_all">暂停全部</string>
+    <string name="status_resume_all">恢复全部</string>
+    <string name="status_unlock_first">请先解锁，再开始滑屏</string>
+    <string name="status_close_shade">请收起通知栏以开始滑屏</string>
+    <string name="status_no_target">未能切回应用，请收起通知栏后重试</string>
     <string name="status_exit">退出</string>
     <string name="exit_app">退出应用（彻底关闭，释放内存）</string>
     <string name="exit_app_desc">关闭无障碍服务并结束进程；只想停滑动请用上面的「停止」</string>
