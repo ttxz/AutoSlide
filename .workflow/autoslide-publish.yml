@@ -23,30 +23,72 @@ stages:
       resource:
         cpu: "2"
         memory: "4"
-- name: publish
-  displayName: 发布
+- name: check
+  displayName: 条件验证
   strategy: naturally
   trigger: auto
   steps:
-  - step: release@gitee
-    name: publish_apk
-    displayName: 发布原包
-    releaseName: "AutoSlide ${AS_TAG}"
-    description: "GitHub 正式签名原包 https://github.com/ttxz/AutoSlide/releases/tag/${AS_TAG}  SHA-256 ${AS_DIGEST}"
-    tagName: "${AS_TAG}"
-    upstreamArtifact:
-    - SIGNED_APK
-    assertFiles:
-    - "./dist/${AS_FILE}"
-    prerelease: false
-    allowUpdate: false
+  - step: build@python
+    name: bare
+    displayName: bare
+    pythonVersion: "3.9"
+    commands:
+    - 'echo "executed bare ${AS_READY}"'
     strategy:
       retry: "0"
       expression:
       - logicalOperator: ""
-        key: AS_READY
+        key: "AS_READY"
+        value: "no"
+        relationalOperator: '!='
+      resource:
+        cpu: "2"
+        memory: "4"
+  - step: build@python
+    name: expanded
+    displayName: expanded
+    pythonVersion: "3.9"
+    commands:
+    - 'echo "executed expanded ${AS_READY}"'
+    strategy:
+      retry: "0"
+      expression:
+      - logicalOperator: ""
+        key: "${AS_READY}"
+        value: "no"
+        relationalOperator: '!='
+      resource:
+        cpu: "2"
+        memory: "4"
+  - step: build@python
+    name: skip
+    displayName: skip
+    pythonVersion: "3.9"
+    commands:
+    - 'echo "executed skip ${AS_READY}"'
+    strategy:
+      retry: "0"
+      expression:
+      - logicalOperator: ""
+        key: "${AS_READY}"
         value: "yes"
-        relationalOperator: '=='
+        relationalOperator: '!='
+      resource:
+        cpu: "2"
+        memory: "4"
+  - step: build@python
+    name: right
+    displayName: right
+    pythonVersion: "3.9"
+    commands:
+    - 'echo "executed right ${AS_READY}"'
+    strategy:
+      retry: "0"
+      expression:
+      - logicalOperator: ""
+        key: "no"
+        value: "${AS_READY}"
+        relationalOperator: '!='
       resource:
         cpu: "2"
         memory: "4"
