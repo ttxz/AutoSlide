@@ -47,7 +47,7 @@ stages:
       - logicalOperator: ""
         key: AS_READY
         value: "yes"
-        relationalOperator: '!='
+        relationalOperator: '=='
       resource:
         cpu: "2"
         memory: "4"
