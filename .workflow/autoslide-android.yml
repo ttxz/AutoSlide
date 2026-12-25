@@ -1,0 +1,42 @@
+version: "1.0"
+name: autoslide-android
+displayName: AutoSlide-Android
+stages:
+- name: build
+  displayName: 构建
+  strategy: naturally
+  trigger: auto
+  steps:
+  - step: build@android
+    name: android
+    displayName: Android 构建
+    jdkVersion: "17"
+    gradleVersion: "8.9"
+    buildToolsVersion: 35.0.1
+    ndkVersion: 28.2.13676358
+    commands:
+    - 'gradle -p AutoSlideApp :app:releaseToDist --no-daemon --max-workers=2'
+    - 'set -- dist/AutoSlide-v*-b*-release.apk && test "$#" -eq 1 && test -s "$1" && unzip -tq "$1" && sha256sum "$1" || exit 1'
+    artifacts:
+    - name: BUILD_ARTIFACT
+      path:
+      - ./dist
+      type: .tar.gz
+    caches:
+    - "~/.gradle/caches"
+    strategy:
+      retry: "0"
+      resource:
+        cpu: "2"
+        memory: "4"
+triggers:
+  trigger: auto
+  push:
+    tags:
+      prefix: []
+      precise: []
+      include:
+      - "^v[0-9]+[.][0-9]+[.][0-9]+$"
+notify: []
+strategy:
+  blocking: true
