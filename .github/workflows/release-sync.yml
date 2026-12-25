@@ -1,6 +1,6 @@
-name: Build, Release & Sync to Gitee
+name: Build and Release Signed APK
 
-# 发版一次，自动完成：构建签名 APK → 创建/更新 GitHub Release → 同步 Gitee Release + APK 附件
+# GitHub 负责签名和发布原包，Gitee Go 从 apk-mirror 读取相同文件并校验后发布。
 # 触发方式（任选其一）：
 #   1. 推送 v* 标签：  git tag v1.0.25 && git push origin v1.0.25
 #   2. GitHub 网页手动发布 Release
@@ -41,8 +41,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  GITEE_REPO: ${{ vars.GITEE_REPO || 'ttxz/auto-slide' }}
-  GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
   GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
   KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
   KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -51,6 +49,7 @@ env:
 
 jobs:
   publish:
+    if: github.event_name != 'release' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -62,14 +61,12 @@ jobs:
             TAG="${{ inputs.tag }}"
             if [ "$TAG" = "latest" ]; then
               TAG="$(git ls-remote --tags --refs "https://github.com/${{ github.repository }}.git" \
-                | sed 's#.*refs/tags/##' | sort -V | tail -1)"
+                | sed 's#.*refs/tags/##' | grep -E '^v[0-9]+[.][0-9]+[.][0-9]+$' | sort -V | tail -1)"
             fi
-          elif [ "${{ github.event_name }}" = "release" ]; then
-            TAG="${{ github.event.release.tag_name }}"
           else
             TAG="${GITHUB_REF#refs/tags/}"
           fi
-          if [ -z "$TAG" ]; then
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::无法解析发布 tag"
             exit 1
           fi
@@ -80,7 +77,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: ${{ steps.tag.outputs.tag }}
+          token: ${{ secrets.GH_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          ref: refs/tags/${{ steps.tag.outputs.tag }}
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -107,6 +105,8 @@ jobs:
           EOF
 
       - name: Build signed release APK
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
         shell: bash
         run: |
           cd AutoSlideApp
@@ -121,13 +121,15 @@ jobs:
           echo "APK=$APK" >> "$GITHUB_ENV"
           echo "Built: $APK ($(stat -c%s "$APK") bytes)"
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          if [ -n "$SDK_DIR" ]; then
-            BUILD_TOOLS="$(find "$SDK_DIR/build-tools" -maxdepth 1 -type d | sort -V | tail -1)"
-            if [ -x "$BUILD_TOOLS/apksigner" ]; then
-              "$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | grep -q "CN=TTXZ" \
-                || { echo "::error::APK 签名不是 CN=TTXZ，已中止发布"; exit 1; }
-            fi
-          fi
+          [[ "$(basename "$APK")" =~ ^AutoSlide-v[0-9]+[.][0-9]+[.][0-9]+-b[0-9]+-release[.]apk$ ]]
+          [[ "$(basename "$APK")" == "AutoSlide-$TAG-b"* ]] || { echo "::error::Tag 与包版本不符"; exit 1; }
+          BUILD_TOOLS="$(find "$SDK_DIR/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          echo "BUILD_TOOLS=$BUILD_TOOLS" >> "$GITHUB_ENV"
+          CERTS="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK")"
+          EXPECTED="c91596c614510c3723da3046583b7d9ab18e2ff8abe2a659ac2aee3207da7afc"
+          grep -Fxq "Signer #1 certificate SHA-256 digest: $EXPECTED" <<< "$CERTS" \
+            || { echo "::error::签名证书不匹配"; exit 1; }
+          sha256sum "$APK"
 
       - name: Create or update GitHub Release
         shell: bash
@@ -170,17 +172,14 @@ jobs:
           fi
           ASSET_NAME="$(basename "$APK")"
           ASSETS="$(mktemp)"
-          curl -sS -H "$AUTH" -H "$HDR_ACCEPT" -H "$HDR_API" "$API/releases/$ID/assets" > "$ASSETS"
-          OLD_ID="$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); print(next((str(x["id"]) for x in a if x["name"]==sys.argv[2]), ""))' "$ASSETS" "$ASSET_NAME")"
-          OLD_SIZE="$(python3 -c 'import json,sys; a=json.load(open(sys.argv[1])); print(next((str(x.get("size","")) for x in a if x["name"]==sys.argv[2]), ""))' "$ASSETS" "$ASSET_NAME")"
-          APK_SIZE="$(stat -c%s "$APK")"
-          if [ -n "$OLD_ID" ] && [ "$OLD_SIZE" = "$APK_SIZE" ]; then
-            echo "GitHub Release $TAG 已有同名同大小附件 $ASSET_NAME ($APK_SIZE bytes)，跳过重复上传"
+          curl -fsS -H "$AUTH" -H "$HDR_ACCEPT" -H "$HDR_API" "$API/releases/$ID/assets" > "$ASSETS"
+          EXISTING="$(python3 -c 'import json,sys; print(",".join(a["name"] for a in json.load(open(sys.argv[1])) if a["name"].endswith(".apk")))' "$ASSETS")"
+          if [ "$EXISTING" = "$ASSET_NAME" ]; then
+            echo "保留 GitHub Release 已发布的原包 $ASSET_NAME"
+          elif [ -n "$EXISTING" ]; then
+            echo "::error::该版本已有其他 APK，停止上传"
+            exit 1
           else
-            if [ -n "$OLD_ID" ]; then
-              DEL="$(curl -sS -o /dev/null -w "%{http_code}" -X DELETE -H "$AUTH" -H "$HDR_ACCEPT" -H "$HDR_API" "$API/releases/assets/$OLD_ID")"
-              echo "删除旧同名附件 $ASSET_NAME: HTTP $DEL"
-            fi
             UP="$(mktemp)"
             UP_CODE="$(curl -sS -o "$UP" -w "%{http_code}" -X POST -H "$AUTH" -H "$HDR_ACCEPT" -H "$HDR_API" \
               -H "Content-Type: application/vnd.android.package-archive" \
@@ -192,57 +191,13 @@ jobs:
             echo "GitHub Release $TAG 附件已更新: $ASSET_NAME"
           fi
 
-      - name: Read release notes
-        id: notes
+      - name: Mirror the published APK for Gitee Go
         shell: bash
         env:
           TAG: ${{ steps.tag.outputs.tag }}
-          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
-          API="https://api.github.com/repos/${{ github.repository }}"
-          curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            "$API/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
-          python3 - "$RUNNER_TEMP/release.json" "$GITHUB_OUTPUT" <<'PY'
-          import json, secrets, sys
-          d = json.load(open(sys.argv[1], encoding="utf-8"))
-          delim = "RELEASE_OUT_" + secrets.token_hex(6)
-          with open(sys.argv[2], "a", encoding="utf-8") as f:
-              f.write(f"name<<{delim}\n{d.get('name') or ''}\n{delim}\n")
-              f.write(f"body<<{delim}\n{d.get('body') or ''}\n{delim}\n")
-          PY
-
-      - name: Fetch latest Gitee sync script
-        if: env.GITEE_TOKEN != ''
-        shell: bash
-        run: |
-          mkdir -p "$RUNNER_TEMP/release-scripts"
-          curl -fsSL "https://raw.githubusercontent.com/${{ github.repository }}/main/.github/scripts/sync_gitee_release.py" \
-            -o "$RUNNER_TEMP/release-scripts/sync_gitee_release.py"
-          python3 -m py_compile "$RUNNER_TEMP/release-scripts/sync_gitee_release.py"
-
-      - name: Sync Release & APK to Gitee
-        if: env.GITEE_TOKEN != ''
-        timeout-minutes: 10
-        shell: bash
-        env:
-          TAG: ${{ steps.tag.outputs.tag }}
-          RELEASE_NAME: ${{ steps.notes.outputs.name }}
-          RELEASE_BODY: ${{ steps.notes.outputs.body }}
-        run: |
-          if [ -z "${APK:-}" ] || [ ! -f "$APK" ]; then
-            echo "::error::构建步骤未传递有效 APK 路径（APK='${APK:-}'），已中止 Gitee 同步"
-            exit 1
+          if [ ! -f .github/scripts/prepare_gitee_release.py ]; then
+            echo "Historical tag predates the mirror workflow; keeping the GitHub release only."
+            exit 0
           fi
-          python3 "$RUNNER_TEMP/release-scripts/sync_gitee_release.py" \
-            --repo "$GITEE_REPO" \
-            --tag "$TAG" \
-            --apk "$APK" \
-            --name "$RELEASE_NAME" \
-            --body "$RELEASE_BODY" \
-            --target-commitish "$(git rev-parse HEAD)" \
-            --token "$GITEE_TOKEN"
-
-      - name: Skip Gitee sync notice
-        if: env.GITEE_TOKEN == ''
-        shell: bash
-        run: echo "::warning::未配置 GITEE_TOKEN，已跳过 Gitee Release 同步（GitHub Release 已发布）"
+          python3 .github/scripts/prepare_gitee_release.py stage

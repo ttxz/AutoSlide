@@ -1,5 +1,8 @@
 """Transfer the exact GitHub release asset through the dedicated Git mirror."""
 import hashlib
+import io
+import ssl
+import zipfile
 import json
 import os
 from pathlib import Path
@@ -7,6 +10,7 @@ import re
 import subprocess
 import sys
 import time
+import tempfile
 
 REF = "refs/heads/apk-mirror"
 GITEE = "https://gitee.com/ttxz/auto-slide.git"
@@ -86,6 +90,19 @@ def stage():
     info = dict(tag=tag, file=asset["name"], size=asset["size"],
                 commit=git("rev-parse", "HEAD").decode().strip(),
                 sha256=asset["digest"].removeprefix("sha256:"))
+    validate(info, apk)
+    # The published asset may predate a rerun; verify that file, too.
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / info["file"]
+        path.write_bytes(apk)
+        tools = Path(os.environ["BUILD_TOOLS"])
+        certs = subprocess.check_output([tools / "apksigner", "verify", "--print-certs", path]).decode()
+        if f"Signer #1 certificate SHA-256 digest: {CERT}" not in certs.splitlines():
+            raise RuntimeError("Signing certificate mismatch")
+        package = subprocess.check_output([tools / "aapt", "dump", "badging", path]).decode().splitlines()[0]
+        code = info["file"].split("-b")[1].split("-")[0]
+        if not package.startswith(f"package: name='com.ttxz.autoslide' versionCode='{code}' versionName='{tag[1:]}'"):
+            raise RuntimeError("Package or version mismatch")
     write_mirror(info, apk)
 
 def api(path):
@@ -112,8 +129,22 @@ def prepare():
     validate(info)
     tag, name = info["tag"], info["file"]
     print("Mirror", head, tag)
-    if tag != FIRST:
-        raise RuntimeError("Preview only supports v1.0.28")
+    # A tag push can arrive minutes before GitHub finishes signing.
+    tags = git("tag", "--points-at", "HEAD").decode().splitlines()
+    newer = [t for t in tags if re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", t) and version(t) > version(tag)]
+    if newer:
+        print("Waiting for signed release", newer)
+        for _ in range(10):
+            time.sleep(30)
+            if git("ls-remote", "--heads", GITEE, REF).decode().split()[0] != head:
+                git("fetch", "--depth=1", "--no-tags", GITEE, REF)
+                head = git("rev-parse", "FETCH_HEAD").decode().strip()
+                info = json.loads(git("show", head + ":release.json"))
+                validate(info)
+                tag, name = info["tag"], info["file"]
+                break
+        else:
+            return output("no", info)
     commit = tag_commit(GITEE, tag)
     if not commit:
         print("Waiting for Gitee tag")
@@ -129,12 +160,25 @@ def prepare():
             raise RuntimeError("Existing release conflicts")
         files = api(f"{int(release['id'])}/attach_files?per_page=100")
         apks = [a for a in files if a["name"].endswith(".apk")]
-        if len(apks) != 1 or apks[0]["name"] != name or int(apks[0]["size"]) != info["size"]:
+        if (len(apks) != 1 or apks[0]["name"] != name
+                or int(apks[0]["size"]) != info["size"] or info["sha256"] not in release["body"]):
             raise RuntimeError("Missing or conflicting attachment; refusing to overwrite")
         print("Already published", tag)
         return output("no", info)
     apk = git("show", head + ":" + name)
     validate(info, apk)
+    # The signed file is verified by apksigner on GitHub. Additionally pin
+    # the v1 signer certificate on Gitee without installing an Android SDK.
+    with zipfile.ZipFile(io.BytesIO(apk)) as archive:
+        archive.getinfo("AndroidManifest.xml")
+        archive.getinfo("classes.dex")
+        block, = [p for p in archive.namelist() if re.fullmatch(r"META-INF/[^/]+[.]RSA", p)]
+        pem = subprocess.check_output(["openssl", "pkcs7", "-inform", "DER", "-print_certs"],
+                                      input=archive.read(block)).decode()
+        cert, = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.S)
+        if hashlib.sha256(ssl.PEM_cert_to_DER_cert(cert)).hexdigest() != CERT:
+            raise RuntimeError("APK certificate mismatch")
+        print("Matched signing certificate", CERT)
     path = Path("dist") / name
     path.write_bytes(apk)
     output("yes", info)

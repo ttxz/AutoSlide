@@ -23,24 +23,23 @@ stages:
       resource:
         cpu: "2"
         memory: "4"
-- name: preview
-  displayName: 预演
+- name: publish
+  displayName: 发布
   strategy: naturally
   trigger: auto
   steps:
-  - step: build@android
-    name: check
-    displayName: 下游复核
-    jdkVersion: "17"
-    gradleVersion: "8.9"
-    buildToolsVersion: 35.0.1
-    ndkVersion: 28.2.13676358
-    commands:
-    - 'test "${AS_READY}" = yes && test "${AS_TAG}" = v1.0.28 && test "${AS_FILE}" = AutoSlide-v1.0.28-b128-release.apk || exit 1'
-    - 'set +x'
-    - 'curl -fsSL --max-time 90 "${SIGNED_APK}" -o verified.tar.gz && tar xzf verified.tar.gz && echo "${AS_DIGEST}  ./dist/${AS_FILE}" | sha256sum -c - || exit 1'
-    - 'command -v python3 || true'
-    - 'tools="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/35.0.1"; "$tools/apksigner" verify --print-certs "./dist/${AS_FILE}" | grep -F "Signer #1 certificate SHA-256 digest: c91596c614510c3723da3046583b7d9ab18e2ff8abe2a659ac2aee3207da7afc" || exit 1'
+  - step: release@gitee
+    name: publish_apk
+    displayName: 发布原包
+    releaseName: "AutoSlide ${AS_TAG}"
+    description: "GitHub 正式签名原包 https://github.com/ttxz/AutoSlide/releases/tag/${AS_TAG}  SHA-256 ${AS_DIGEST}"
+    tagName: "${AS_TAG}"
+    upstreamArtifact:
+    - SIGNED_APK
+    assertFiles:
+    - "./dist/${AS_FILE}"
+    prerelease: false
+    allowUpdate: false
     strategy:
       retry: "0"
       expression:
@@ -52,7 +51,15 @@ stages:
         cpu: "2"
         memory: "4"
 triggers:
-  trigger: manual
+  trigger: auto
+  push:
+    tags:
+      prefix: []
+      precise: []
+      include:
+      - "^v[0-9]+[.][0-9]+[.][0-9]+$"
+  schedule:
+  - cron: '0 8 5,11,17,23 * * ? *'
 notify: []
 strategy:
   blocking: true
