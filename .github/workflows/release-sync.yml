@@ -22,6 +22,7 @@ on:
         default: latest
         options:
           - latest
+          - v1.0.29
           - v1.0.28
           - v1.0.27
           - v1.0.26
@@ -123,7 +124,11 @@ jobs:
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           [[ "$(basename "$APK")" =~ ^AutoSlide-v[0-9]+[.][0-9]+[.][0-9]+-b[0-9]+-release[.]apk$ ]]
           [[ "$(basename "$APK")" == "AutoSlide-$TAG-b"* ]] || { echo "::error::Tag 与包版本不符"; exit 1; }
-          BUILD_TOOLS="$(find "$SDK_DIR/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          # 固定验签输出格式，构建和发布后回读使用同一版本（37 起签名者前缀改变）。
+          BUILD_TOOLS="$SDK_DIR/build-tools/35.0.0"
+          if [ ! -x "$BUILD_TOOLS/apksigner" ] || [ ! -x "$BUILD_TOOLS/aapt" ]; then
+            "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
           echo "BUILD_TOOLS=$BUILD_TOOLS" >> "$GITHUB_ENV"
           CERTS="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK")"
           EXPECTED="c91596c614510c3723da3046583b7d9ab18e2ff8abe2a659ac2aee3207da7afc"
