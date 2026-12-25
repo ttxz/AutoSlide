@@ -1,198 +1,144 @@
-"""Prepare a verified public GitHub APK for Gitee Go. Never write to either API."""
+"""Transfer the exact GitHub release asset through the dedicated Git mirror."""
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
-import zipfile
+import sys
+import time
 
-GH = "https://api.github.com/repos/ttxz/AutoSlide/"
-GT = "https://gitee.com/api/v5/repos/ttxz/auto-slide/"
-BASE = "https://github.com/ttxz/AutoSlide/releases/download/"
+REF = "refs/heads/apk-mirror"
+GITEE = "https://gitee.com/ttxz/auto-slide.git"
+CERT = "c91596c614510c3723da3046583b7d9ab18e2ff8abe2a659ac2aee3207da7afc"
 FIRST = "v1.0.28"
 FIRST_SHA = "3e4e5c204e42e99048a88b2cd9e074a571001e3c6803a43a502f6b0964630a3a"
-DIST = Path("dist")
 
 
-def fetch(url, binary=False):
-    print("GET", url)
-    return subprocess.check_output([
-        "curl", "-fsSL", "--proto", "=https", "--connect-timeout", "12",
-        "--max-time", "180" if binary else "30", "--retry", "2",
-        "-H", "Accept: application/octet-stream" if binary else "Accept: */*",
-        url,
-    ])
-
-
-def api(url):
-    return json.loads(fetch(url))
+def git(*args, data=None):
+    return subprocess.check_output(["git", *args], input=data)
 
 
 def version(tag):
-    if re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", tag):
-        return tuple(map(int, tag[1:].split(".")))
-    return ()
+    if not re.fullmatch(r"v[0-9]+[.][0-9]+[.][0-9]+", tag):
+        raise ValueError("Expected a stable release tag")
+    return tuple(map(int, tag[1:].split(".")))
 
 
-def mirror_commit(tag):
-    # Do not let the release plugin create a missing tag on main.
-    for page in range(1, 101):
-        tags = api(GT + f"tags?per_page=100&page={page}")
-        for item in tags:
-            if item["name"] == tag:
-                return item["commit"]["sha"]
-        if len(tags) < 100:
-            return None
-    raise RuntimeError("Too many tag pages")
+def validate(info, apk=None):
+    tag, name = info["tag"], info["file"]
+    if version(tag) < version(FIRST) or not re.fullmatch(rf"AutoSlide-{re.escape(tag)}-b[0-9]+-release\.apk", name):
+        raise ValueError("Unexpected release version or file")
+    if not re.fullmatch("[a-f0-9]{40}", info["commit"]) or not re.fullmatch("[a-f0-9]{64}", info["sha256"]):
+        raise ValueError("Invalid release metadata")
+    if tag == FIRST and info["sha256"] != FIRST_SHA:
+        raise ValueError("Original APK changed")
+    if apk is not None and (len(apk) != info["size"] or hashlib.sha256(apk).hexdigest() != info["sha256"]):
+        raise ValueError("APK size or SHA-256 mismatch")
 
 
-def output(ready, tag="", name="", digest=""):
-    params = f"AS_READY={ready}\nAS_TAG={tag}\nAS_FILE={name}\nAS_DIGEST={digest}\n"
+def tag_commit(remote, tag):
+    ref = "refs/tags/" + tag
+    lines = git("ls-remote", "--tags", remote, ref, ref + "^{}").decode().splitlines()
+    refs = {name: sha for sha, name in (line.split() for line in lines)}
+    return refs.get(ref + "^{}", refs.get(ref))
+
+
+def write_mirror(info, apk):
+    # An independent root commit keeps APK history out of main and the mirror tip.
+    validate(info, apk)
+    if tag_commit("origin", info["tag"]) != info["commit"]:
+        raise RuntimeError("GitHub tag moved")
+    remote = git("ls-remote", "--heads", "origin", REF).decode().split()
+    old = remote[0] if remote else ""
+    if old:
+        git("fetch", "--no-tags", "--depth=1", "origin", REF)
+        previous = json.loads(git("show", old + ":release.json"))
+        validate(previous)
+        if previous == info or version(previous["tag"]) > version(info["tag"]):
+            print("Mirror is already current or newer")
+            return
+        if previous["tag"] == info["tag"]:
+            raise RuntimeError("Conflicting mirror for the same tag")
+    files = {info["file"]: apk, "release.json": (json.dumps(info, sort_keys=True) + "\n").encode()}
+    entries = []
+    for name, content in sorted(files.items()):
+        blob = git("hash-object", "-w", "--stdin", data=content).decode().strip()
+        entries.append(f"100644 blob {blob}\t{name}\n")
+    tree = git("mktree", data="".join(entries).encode()).decode().strip()
+    head = git("-c", "user.name=github-actions[bot]", "-c",
+               "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+               "commit-tree", tree, "-m", "Mirror signed AutoSlide " + info["tag"]).decode().strip()
+    git("push", f"--force-with-lease={REF}:{old}", "origin", head + ":" + REF)
+    print("Published mirror", head, info)
+
+
+def stage():
+    # Always read back the published asset, including on an Actions re-run.
+    tag = os.environ["TAG"]
+    version(tag)
+    release = json.loads(subprocess.check_output(["gh", "api", "repos/ttxz/AutoSlide/releases/tags/" + tag]))
+    if release["tag_name"] != tag or release["draft"] or release["prerelease"]:
+        raise RuntimeError("Only published stable releases can be mirrored")
+    asset, = [a for a in release["assets"] if a["name"].endswith(".apk")]
+    apk = subprocess.check_output(["gh", "api", "-H", "Accept: application/octet-stream",
+                                    f"repos/ttxz/AutoSlide/releases/assets/{int(asset['id'])}"])
+    info = dict(tag=tag, file=asset["name"], size=asset["size"],
+                commit=git("rev-parse", "HEAD").decode().strip(),
+                sha256=asset["digest"].removeprefix("sha256:"))
+    write_mirror(info, apk)
+
+def api(path):
+    return json.loads(subprocess.check_output([
+        "curl", "-fsS", "--connect-timeout", "10", "--max-time", "30", "--retry", "2",
+        "https://gitee.com/api/v5/repos/ttxz/auto-slide/releases/" + path,
+    ]))
+
+
+def output(ready, info):
+    values = dict(AS_READY=ready, AS_TAG=info["tag"], AS_FILE=info["file"], AS_DIGEST=info["sha256"])
+    params = "".join(f"{k}={v}\n" for k, v in values.items())
     print(params)
-    (DIST / "status.txt").write_text(params)
+    Path("dist/status.txt").write_text(params)
     with open("GITEE_PARAMS", "a") as stream:
         stream.write(params)
 
 
-def github_release():
-    # Hosted runners can share an exhausted anonymous GitHub API quota.
-    try:
-        release = api(GH + "releases/latest")
-        tag = release["tag_name"]
-        if not version(tag) or release["draft"] or release["prerelease"]:
-            raise RuntimeError("Expected a stable GitHub release")
-        return tag, api(GH + "commits/" + tag)["sha"], release["assets"]
-    except (subprocess.CalledProcessError, json.JSONDecodeError):
-        print("Using the public GitHub release page")
-
-    base = "https://github.com/ttxz/AutoSlide/releases/"
-    page = fetch(base + "latest").decode()
-    tag, = re.findall(r'src="https://github.com/ttxz/AutoSlide/releases/expanded_assets/(v[0-9.]+)"', page)
-    if not version(tag):
-        raise RuntimeError("Invalid release tag")
-    commit = re.search(r'data-hovercard-type="commit"[^>]* href="/ttxz/AutoSlide/commit/([a-f0-9]{40})"', page)
-    if not commit:
-        raise RuntimeError("GitHub release commit missing")
-    html = fetch(base + "expanded_assets/" + tag).decode()
-    assets = []
-    for row in re.findall(r"<li\b[^>]*>(.*?)</li>", html, re.S):
-        link = re.search(r'href="/ttxz/AutoSlide/releases/download/' + re.escape(tag) + r'/([^"/]+\.apk)"', row)
-        if link:
-            digest, = re.findall(r'value="(sha256:[a-f0-9]{64})"', row)
-            assets.append({"name": link[1], "digest": digest})
-    return tag, commit[1], assets
-
-
-def existing(tag, name, digest):
-    latest = api(GT + "releases/latest")
-    if latest and version(latest["tag_name"]) > version(tag):
-        raise RuntimeError("Refusing to roll back Gitee latest")
-    release = api(GT + "releases/tags/" + tag)
-    if release is None:
-        return False
-    if release["tag_name"] != tag or release["prerelease"]:
-        raise RuntimeError("Gitee release conflict")
-    files = api(GT + f"releases/{int(release['id'])}/attach_files?per_page=100")
-    apks = [a for a in files if a["name"].endswith(".apk")]
-    if len(apks) != 1 or apks[0]["name"] != name:
-        raise RuntimeError("Existing release has missing or conflicting APK; will not overwrite")
-    print("Already published", name)
-    return True
-
-
-def download(tag, asset):
-    # The public CDN can be very slow from individual Gitee Go workers.
-    # Resolve one short-lived URL, then retry only missing byte ranges.
-    import concurrent.futures
-    import http.client
-    import time
-    import urllib.request
-    from urllib.parse import urlparse
-
-    url = BASE + tag + "/" + asset["name"]
-    print("Downloading", url)
-    target = subprocess.check_output([
-        "curl", "-fsS", "--proto", "=https", "--max-time", "30", "--retry", "2",
-        "-o", os.devnull, "-w", "%{redirect_url}", url,
-    ]).decode()
-    parsed = urlparse(target)
-    if parsed.scheme != "https" or parsed.hostname != "release-assets.githubusercontent.com":
-        raise RuntimeError("Unexpected release download host")
-
-    def part(start, end):
-        for attempt in range(3):
-            try:
-                req = urllib.request.Request(target, headers={"Range": f"bytes={start}-{end}"})
-                with urllib.request.urlopen(req, timeout=30) as response:
-                    size = int(response.headers["Content-Range"].split("/")[-1])
-                    last = min(end, size - 1)
-                    expected = f"bytes {start}-{last}/{size}"
-                    if response.status != 206 or response.headers["Content-Range"] != expected:
-                        raise ValueError()
-                    data = response.read()
-                    if len(data) != last - start + 1:
-                        raise ValueError()
-                    return data, size
-            except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
-                print("Retry range", start, end)
-                time.sleep(2 + attempt)
-        raise RuntimeError(f"Download failed at {start}") from None
-
-    first, total = part(0, 65535)
-    if total != asset.get("size", total) or not 0 < total <= 128 * 1024 * 1024:
-        raise RuntimeError("Invalid APK size")
-    chunk = 256 * 1024
-    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        jobs = [pool.submit(part, pos, min(pos + chunk, total) - 1)
-                for pos in range(len(first), total, chunk)]
-        parts = [first]
-        for i, job in enumerate(jobs):
-            parts.append(job.result()[0])
-            if i % 8 == 0 or i + 1 == len(jobs):
-                print("Downloaded", i + 1, "of", len(jobs))
-    return b"".join(parts)
-
-
-def main():
-    DIST.mkdir(exist_ok=True)
-    tag, sha, published = github_release()
+def prepare():
+    Path("dist").mkdir(exist_ok=True)
+    git("fetch", "--depth=1", "--no-tags", GITEE, REF)
+    head = git("rev-parse", "FETCH_HEAD").decode().strip()
+    info = json.loads(git("show", head + ":release.json"))
+    validate(info)
+    tag, name = info["tag"], info["file"]
+    print("Mirror", head, tag)
     if tag != FIRST:
-        raise RuntimeError("Preview only supports " + FIRST)
-    commit = mirror_commit(tag)
+        raise RuntimeError("Preview only supports v1.0.28")
+    commit = tag_commit(GITEE, tag)
     if not commit:
-        print("Waiting for the mirror")
-        return output("no")
-    if commit != sha:
+        print("Waiting for Gitee tag")
+        return output("no", info)
+    if info["commit"] != commit:
         raise RuntimeError("Tag commit mismatch")
-    print("Matched", tag, commit)
-    assets = [a for a in published if a["name"].endswith(".apk")]
-    if not assets:
-        print("Waiting for the signed APK")
-        return output("no")
-    asset, = assets
-    name = asset["name"]
-    if not re.fullmatch(rf"AutoSlide-{re.escape(tag)}-b[0-9]+-release[.]apk", name):
-        raise RuntimeError("Unexpected APK name")
-    digest = asset["digest"].removeprefix("sha256:")
-    if asset["digest"] != "sha256:" + digest or not re.fullmatch("[a-f0-9]{64}", digest):
-        raise RuntimeError("Missing GitHub SHA-256")
-    if tag == FIRST and digest != FIRST_SHA:
-        raise RuntimeError("Original APK changed")
-    if existing(tag, name, digest):
-        return output("no")
-    data = download(tag, asset)
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise RuntimeError("GitHub APK SHA-256 mismatch")
-    path = DIST / name
-    path.write_bytes(data)
-    with zipfile.ZipFile(path) as apk:
-        apk.getinfo("AndroidManifest.xml")
-        apk.getinfo("classes.dex")
-        if apk.testzip() is not None:
-            raise RuntimeError("Corrupt APK")
-    output("yes", tag, name, digest)
+    latest = api("latest")
+    if latest and version(latest["tag_name"]) > version(tag):
+        raise RuntimeError("Refusing a downgrade")
+    release = api("tags/" + tag)
+    if release is not None:
+        if release["tag_name"] != tag or release["prerelease"]:
+            raise RuntimeError("Existing release conflicts")
+        files = api(f"{int(release['id'])}/attach_files?per_page=100")
+        apks = [a for a in files if a["name"].endswith(".apk")]
+        if len(apks) != 1 or apks[0]["name"] != name or int(apks[0]["size"]) != info["size"]:
+            raise RuntimeError("Missing or conflicting attachment; refusing to overwrite")
+        print("Already published", tag)
+        return output("no", info)
+    apk = git("show", head + ":" + name)
+    validate(info, apk)
+    path = Path("dist") / name
+    path.write_bytes(apk)
+    output("yes", info)
 
 
 if __name__ == "__main__":
-    main()
+    {"stage": stage, "prepare": prepare}[sys.argv[1]]()

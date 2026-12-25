@@ -12,7 +12,7 @@ stages:
     displayName: 校验原包
     pythonVersion: "3.9"
     commands:
-    - python -u .github/scripts/prepare_gitee_release.py
+    - python -u .github/scripts/prepare_gitee_release.py prepare
     artifacts:
     - name: SIGNED_APK
       path:
@@ -28,13 +28,19 @@ stages:
   strategy: naturally
   trigger: auto
   steps:
-  - step: build@python
+  - step: build@android
     name: check
     displayName: 下游复核
-    pythonVersion: "3.9"
+    jdkVersion: "17"
+    gradleVersion: "8.9"
+    buildToolsVersion: 35.0.1
+    ndkVersion: 28.2.13676358
     commands:
     - 'test "${AS_READY}" = yes && test "${AS_TAG}" = v1.0.28 && test "${AS_FILE}" = AutoSlide-v1.0.28-b128-release.apk || exit 1'
+    - 'set +x'
     - 'curl -fsSL --max-time 90 "${SIGNED_APK}" -o verified.tar.gz && tar xzf verified.tar.gz && echo "${AS_DIGEST}  ./dist/${AS_FILE}" | sha256sum -c - || exit 1'
+    - 'command -v python3 || true'
+    - 'tools="${ANDROID_HOME:-$ANDROID_SDK_ROOT}/build-tools/35.0.1"; "$tools/apksigner" verify --print-certs "./dist/${AS_FILE}" | grep -F "Signer #1 certificate SHA-256 digest: c91596c614510c3723da3046583b7d9ab18e2ff8abe2a659ac2aee3207da7afc" || exit 1'
     strategy:
       retry: "0"
       expression:
