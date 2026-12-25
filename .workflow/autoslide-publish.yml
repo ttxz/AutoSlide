@@ -1,0 +1,52 @@
+version: "1.0"
+name: autoslide-publish
+displayName: AutoSlide-Release
+stages:
+- name: prepare
+  displayName: 原包校验
+  strategy: naturally
+  trigger: auto
+  steps:
+  - step: build@python
+    name: fetch
+    displayName: 校验原包
+    pythonVersion: "3.9"
+    commands:
+    - python -u .github/scripts/prepare_gitee_release.py
+    artifacts:
+    - name: SIGNED_APK
+      path:
+      - ./dist
+      type: .tar.gz
+    strategy:
+      retry: "0"
+      resource:
+        cpu: "2"
+        memory: "4"
+- name: preview
+  displayName: 预演
+  strategy: naturally
+  trigger: auto
+  steps:
+  - step: build@python
+    name: check
+    displayName: 下游复核
+    pythonVersion: "3.9"
+    commands:
+    - 'test "${AS_READY}" = yes && test "${AS_TAG}" = v1.0.28 && test "${AS_FILE}" = AutoSlide-v1.0.28-b128-release.apk || exit 1'
+    - 'curl -fsSL --max-time 90 "${SIGNED_APK}" -o verified.tar.gz && tar xzf verified.tar.gz && echo "${AS_DIGEST}  ./dist/${AS_FILE}" | sha256sum -c - || exit 1'
+    strategy:
+      retry: "0"
+      expression:
+      - logicalOperator: ""
+        key: AS_READY
+        value: "yes"
+        relationalOperator: '!='
+      resource:
+        cpu: "2"
+        memory: "4"
+triggers:
+  trigger: manual
+notify: []
+strategy:
+  blocking: true
