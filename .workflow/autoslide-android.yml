@@ -15,7 +15,7 @@ stages:
     buildToolsVersion: 35.0.1
     ndkVersion: 28.2.13676358
     commands:
-    - 'gradle -p AutoSlideApp :app:releaseToDist --no-daemon --max-workers=2'
+    - 'gradle --gradle-user-home "$PWD/.ci-gradle" -p AutoSlideApp :app:releaseToDist --no-daemon --max-workers=2'
     - 'set -- dist/AutoSlide-v*-b*-release.apk && test "$#" -eq 1 && test -s "$1" && unzip -tq "$1" && sha256sum "$1" || exit 1'
     artifacts:
     - name: BUILD_ARTIFACT
@@ -23,7 +23,7 @@ stages:
       - ./dist
       type: .tar.gz
     caches:
-    - "~/.gradle/caches"
+    - "./.ci-gradle/caches"
     strategy:
       retry: "0"
       resource:
